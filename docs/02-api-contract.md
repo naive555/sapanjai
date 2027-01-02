@@ -162,7 +162,7 @@ Recorded actions: `user.login`, `user.register`, `org.created`, `org.member.invi
 
 ### Billing (`/billing`)
 
-Stripe Checkout/Portal integration and usage metering for the `.claude/plans/2026-09-13-billing-and-usage-metering.md` billing plan. `internal/module/billing`. Every route except the webhook sits on the caller's active organization (`x-organization-id`, resolved the same way every other org-scoped route resolves it) — never a body field, so there is no input through which a caller can act on an organization it is not a member of.
+Stripe Checkout/Portal integration and usage metering for the `.claude/plans/archives/2026-09-13-billing-and-usage-metering.md` billing plan. `internal/module/billing`. Every route except the webhook sits on the caller's active organization (`x-organization-id`, resolved the same way every other org-scoped route resolves it) — never a body field, so there is no input through which a caller can act on an organization it is not a member of.
 
 | Method/Path | Guard | Body | Behavior |
 | ----------- | ----- | ---- | -------- |
@@ -349,7 +349,7 @@ sheet would mean either unbounded memory or hundreds of upstream calls per
 call — incompatible with never loading a whole sheet into memory
 (docs/06-sheets-adapter.md §6) at the spec's own target scale. This is a
 deliberate deviation from docs/06 §4.2's example output (`Decision 4`,
-`.claude/plans/2026-08-18-sheets-adapter.md`): instead of an unconditional
+`.claude/plans/archives/2026-08-18-sheets-adapter.md`): instead of an unconditional
 `total`, the response is
 
 ```jsonc
@@ -438,6 +438,7 @@ from a stale cache.
 | `mcp.tool.called` | A `tools/call` the caller was permitted to make and whose rate-limit check passed, recorded once the call has actually finished (step 7: `duration_ms`/`row_count` don't exist until then) | `connector_id`, `tool`, `duration_ms`; plus `spreadsheet_id`/`sheet_name`/`file_id`/`folder_id` when the tool's own arguments name them (the last two from `drive_list_folder`/`drive_get_file`, step 9), `filter_columns` (column **names** `sheets_query_rows` filtered on — never the filter values) when present, and `row_count` when the tool's own output names a count — `sheets_query_rows`' `count` field or `sheets_read_range`'s `row_count` field, never the range's own cell contents |
 | `mcp.tool.denied` | A `tools/call` the caller was **not** permitted to make | `connector_id`, `tool`, `missing_permission` |
 | `mcp.ratelimit.hit` | A permitted `tools/call` refused because its connector's rate-limit bucket is exhausted (step 4) | `connector_id`, `tool` |
+| `mcp.quota.exceeded` | A permitted `tools/call` refused because its organization has used its whole `max_tool_calls_per_month` for the current UTC calendar month | `connector_id`, `tool` |
 | `mcp.file.downloaded` | A `GET /mcp/files/:connectorId/:fileId` download that actually streamed (step 9) — this route has no bearer-token principal, so the actor recorded is the `uid` the link itself was minted for, not a re-resolved live grant | `connector_id`, `file_id`, `mime_type` |
 
 Metadata never carries the bearer token, decrypted connector config, a whole

@@ -4,7 +4,8 @@ import "sort"
 
 // Type identifies a connector's upstream system. The column is plain text
 // with no database-level enum, so extending the set is one constant here and
-// no migration — see .claude/plans/plan.md decision 1.
+// no migration — see decision 1 in
+// .claude/plans/archives/2026-08-06-connector-module-envelope-encryption.md.
 type Type string
 
 // TypeGeneric is the placeholder the skeleton ships with. Real types

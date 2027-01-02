@@ -21,7 +21,7 @@ var defaultPlans = []struct {
 	limits map[string]int
 }{
 	// max_tool_calls_per_month (step 5 of
-	// .claude/plans/2026-09-13-billing-and-usage-metering.md) is enforced by
+	// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md) is enforced by
 	// subscription.Service.EnforceLimit from the MCP gateway before a
 	// tools/call dispatches. These three numbers are provisional pricing
 	// input, not an engineering decision: per the plan's decision 1, there

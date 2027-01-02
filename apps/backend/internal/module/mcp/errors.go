@@ -56,7 +56,7 @@ func RateLimited(retryAfter time.Duration) *gomcp.CallToolResult {
 // QuotaExceeded builds the result a tools/call returns when the calling
 // organization has used its entire max_tool_calls_per_month quota for the
 // current UTC calendar month (step 5 of
-// .claude/plans/2026-09-13-billing-and-usage-metering.md, decision 1: a
+// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md, decision 1: a
 // tool call is a cap, not a charge). Deliberately a separate helper from
 // RateLimited rather than the same message with a different code: "you are
 // out of monthly quota, ask your organization owner to upgrade the plan"

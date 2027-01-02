@@ -279,6 +279,20 @@ avoid re-introducing:
   nothing. This also depends on the global Echo middleware stack staying
   body-blind (Recover, RequestID, the request logger all are; nothing that
   reads a body may be added globally).
+- **One Customer per org, guaranteed twice.** The Stripe idempotency key is
+  derived from the organization id, so concurrent creates return the same
+  Customer; this also covers an org with no `org_subscriptions` row yet. Then
+  `ClaimOrgStripeCustomer` updates only `WHERE stripe_customer_id IS NULL`, so
+  Postgres records one id and the losing request re-reads it. One gap remains:
+  an org with no row has nowhere to store the id, so a second checkout after
+  the idempotency key expires creates a stray Customer. It has no subscription
+  and carries `metadata.organization_id`, so nothing is double-charged or
+  misattributed. Inserting a row to close the gap was rejected: an org with no
+  row resolves to unlimited, so clicking "Upgrade" would silently tighten its
+  limits.
+- **The success page grants nothing.** `success_url` does not use Stripe's
+  `{CHECKOUT_SESSION_ID}` template, because only the webhook still arrives when
+  a customer closes the tab at the moment of payment.
 - **Idempotency and out-of-order delivery** are two different problems with
   two different fixes. `stripe_events` (event id as primary key, claimed
   inside the same transaction as the state change it guards) stops an
@@ -290,6 +304,18 @@ avoid re-introducing:
   is rejected; equal is applied (Stripe's `created` is whole seconds, so a
   tie is genuinely ambiguous and last-writer-wins is the only answer
   available without a monotonic version Stripe doesn't publish).
+- **Mapping an event to an org** tries `stripe_subscription_id`, then
+  `stripe_customer_id`, then the `organization_id` written into Stripe
+  metadata at checkout. The first two are covered by unique indexes, so an
+  event carrying org A's ids cannot land on org B's row. Metadata can be edited
+  in the Stripe Dashboard, so it comes last, but it is the only source for the
+  first event of a new subscription. If they disagree, the database wins and
+  the mismatch is logged.
+- **Mapping an event to a plan** uses the subscription's Price first and the
+  `plan_id` metadata second. A plan switch in the Customer Portal changes the
+  Price but leaves the metadata at the original purchase, so trusting metadata
+  would bill for the new plan and grant the old one. Invoice events never
+  change the plan, because their metadata is the same frozen copy.
 - **A restricted key (`rk_...`)**, scoped to only Checkout/Billing/Customer
   write — never an account-wide `sk_...` — is what `STRIPE_SECRET_KEY`
   should hold. `config.Load` rejects a `pk_...` (publishable key pasted into

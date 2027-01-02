@@ -35,7 +35,7 @@ import (
 const toolCallCost = 1
 
 // maxToolCallsPerMonthLimitKey is the plans.limits key gating tool-call
-// volume — step 5 of .claude/plans/2026-09-13-billing-and-usage-metering.md,
+// volume — step 5 of .claude/plans/archives/2026-09-13-billing-and-usage-metering.md,
 // decision 1: a tool call is a cap, not a charge. Mirrors
 // connector.Service's maxConnectorsLimitKey. An org whose plan omits it, or
 // whose org has no subscription at all, is unlimited

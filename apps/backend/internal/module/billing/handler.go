@@ -10,39 +10,17 @@ import (
 	"github.com/sapanjai/backend/internal/shared/httpx"
 )
 
-// PermissionWrite gates the two money-changing /billing routes: checkout
-// and portal.
-//
-// Not RequireOrg, which is membership-only. That distinction is the entire
-// reason POST /subscription/assign was deleted from the template: sitting on
-// RequireOrg, it let any `member` move their own org onto any plan and lift
-// max_members/max_roles/max_connectors on themselves. A route that changes
-// what an org pays for is at least as sensitive, so both routes here take an
-// RBAC action (plan invariant 4 / decision 2).
-//
-// One action for both, not a read/write split between them. The Portal can
-// cancel the subscription, change the payment method, and expose invoices
-// carrying a billing address — it is if anything the more dangerous of the
-// two, so it never gets a weaker guard than Checkout.
-//
-// The RBAC engine's owner bypass (rbac.Service.HasPermission) means an owner
-// needs no special case, and a customer can delegate billing to a finance
-// person by granting this one action without making them an org owner.
+// PermissionWrite gates checkout and portal. Never downgrade either to
+// RequireOrg: that checks membership only, so any member could change what the
+// org pays for. The portal can cancel the subscription, so it needs the same
+// guard as checkout.
 const PermissionWrite = "billing:write"
 
-// PermissionRead gates GET /billing/usage — the read view PermissionWrite's
-// doc comment used to describe as "a later step" (billing plan step 9,
-// this one). Deliberately narrower than PermissionWrite: reading how many
-// calls an org has made this month cannot cancel a subscription or move
-// money, so it does not need checkout/portal's guard — a finance person
-// granted only billing:read can watch the meter without also being able to
-// change what the org pays for. The invoice view the original comment also
-// promised is not part of this step; see the plan for what remains.
+// PermissionRead gates GET /billing/usage. It is separate so someone can watch
+// usage without being able to change what the org pays for.
 const PermissionRead = "billing:read"
 
-// Handler implements the three RBAC-guarded /billing routes (checkout,
-// portal, usage) plus the separately-mounted webhook (RegisterWebhook,
-// below).
+// Handler implements the /billing routes.
 type Handler struct {
 	service *Service
 }
@@ -52,24 +30,16 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// Register mounts the /billing routes, following the connector and mcpkey
-// modules' RequirePermission pattern.
-//
-// POST /billing/webhook is deliberately absent: Stripe presents no JWT and
-// no x-organization-id, so it cannot live on this guarded group at all. It
-// mounts separately, via RegisterWebhook.
+// Register mounts the permission-guarded /billing routes. The webhook is
+// mounted separately by RegisterWebhook.
 func (h *Handler) Register(g *echo.Group, guards *appmw.Guards) {
 	g.POST("/checkout", h.checkout, guards.RequirePermission(PermissionWrite))
 	g.POST("/portal", h.portal, guards.RequirePermission(PermissionWrite))
 	g.GET("/usage", h.usage, guards.RequirePermission(PermissionRead))
 }
 
-// checkout starts a Stripe Checkout Session for the caller's active
-// organization and returns the hosted URL to redirect to.
-//
-// The organization is appmw.OrgID(c) — resolved by RequirePermission from
-// the x-organization-id header after a membership lookup — never a body
-// field. There is no way to name another tenant's organization here.
+// checkout starts a Stripe Checkout Session for the active organization. The
+// organization comes from the guard-verified header, never the body.
 // @Summary  Start a subscription checkout
 // @Tags     billing
 // @Security BearerAuth
@@ -101,10 +71,7 @@ func (h *Handler) checkout(c echo.Context) error {
 	return c.JSON(http.StatusOK, RedirectResponse{URL: url})
 }
 
-// portal opens a Stripe Customer Portal session for the caller's active
-// organization, which is where upgrade, downgrade, cancellation,
-// payment-method changes, and invoice history all happen — none of it built
-// here.
+// portal opens a Stripe Customer Portal session for the active organization.
 // @Summary  Open the billing portal
 // @Tags     billing
 // @Security BearerAuth
@@ -126,14 +93,8 @@ func (h *Handler) portal(c echo.Context) error {
 	return c.JSON(http.StatusOK, RedirectResponse{URL: url})
 }
 
-// usage returns the caller's active organization's tool-call usage for the
-// current UTC calendar month: the live count the gateway's own quota check
-// enforces against, the resolved monthly cap, and a per-tool breakdown.
-// See Service.Usage for how each field is resolved.
-//
-// organizationID is appmw.OrgID(c), the same guard-verified header every
-// other /billing and /subscription route reads it from — there is no input
-// through which a caller can read another org's usage.
+// usage returns the active organization's tool-call usage for the current UTC
+// calendar month.
 // @Summary  Get the organization's current tool-call usage
 // @Tags     billing
 // @Security BearerAuth
@@ -152,54 +113,26 @@ func (h *Handler) usage(c echo.Context) error {
 	return c.JSON(http.StatusOK, resp)
 }
 
-// WebhookPath is POST /billing/webhook's absolute path. It is mounted
-// directly on the Echo instance by RegisterWebhook, NOT on the group
-// Register uses, and the constant is exported so server.go and the
-// integration tests name the same string.
+// WebhookPath is exported so the integration tests use the same path.
 const WebhookPath = "/billing/webhook"
 
-// maxWebhookBodyBytes caps the body this route will read. Stripe event
-// payloads are well under this; the cap exists because the route is
-// unauthenticated by necessity, so an unbounded io.ReadAll on it is a free
-// memory-exhaustion primitive for anyone who finds the URL. Rejection is a
-// 400, the same as any other body that cannot be verified.
+// maxWebhookBodyBytes caps the webhook body. The route is unauthenticated, so
+// an unbounded read would let anyone exhaust memory.
 const maxWebhookBodyBytes = 1 << 20 // 1 MiB
 
-// RegisterWebhook mounts POST /billing/webhook.
+// RegisterWebhook mounts POST /billing/webhook with no auth guard: Stripe
+// sends no JWT, and the Stripe-Signature check authenticates it instead.
 //
-// Mounted on the Echo instance rather than on a group, and with no auth
-// guard of any kind, because Stripe presents no JWT and no
-// x-organization-id — a webhook behind RequireAuth/RequireOrg/
-// RequirePermission could never be reached by Stripe at all. Its
-// authentication is the Stripe-Signature HMAC, checked in
-// Service.HandleWebhook before anything is written.
-//
-// Deliberately NOT e.Group("/billing", ...): Echo's Group registers
-// catch-all RouteNotFound entries for its prefix as soon as it carries
-// middleware, so a second group on "/billing" would quietly wrap the
-// already-mounted guarded routes' 404 behaviour in this route's middleware.
-// One explicit route has no such side effect.
-//
-// middleware is the caller's (server.go) IP allowlist, applied per-route.
+// Do not mount it through a second e.Group("/billing", ...): a group with
+// middleware also registers catch-all 404 routes for its prefix, which would
+// affect the guarded routes.
 func (h *Handler) RegisterWebhook(e *echo.Echo, middleware ...echo.MiddlewareFunc) {
 	e.POST(WebhookPath, h.webhook, middleware...)
 }
 
-// webhook verifies and reconciles one Stripe event.
-//
-// # The raw body
-//
-// Signature verification is an HMAC over the EXACT bytes Stripe sent, so
-// this reads and retains them before anything else can touch the reader,
-// and never calls c.Bind (or httpx.BindAndValidate, or anything else that
-// would consume c.Request().Body). In Echo the failure is concrete and
-// quiet: a consumed body leaves an empty reader, the HMAC is computed over
-// nothing, and verification fails — or, worse, passes in a test that
-// helpfully re-supplies the body.
-//
-// This also depends on the global middleware stack staying body-blind.
-// Recover, RequestID, and requestLogger (server.go) all are. Nothing that
-// reads a request body may be added globally.
+// webhook verifies and reconciles one Stripe event. The signature covers the
+// exact bytes sent, so never call c.Bind here or add global middleware that
+// reads the body: see docs/12-billing-and-metering.md.
 // @Summary  Stripe webhook receiver
 // @Tags     billing
 // @Accept   json
@@ -215,9 +148,7 @@ func (h *Handler) webhook(c echo.Context) error {
 
 	payload, err := io.ReadAll(http.MaxBytesReader(c.Response(), req.Body, maxWebhookBodyBytes))
 	if err != nil {
-		// Oversized or truncated. Nothing to verify, so it stops here;
-		// the error is not echoed back, it could quote the body's size
-		// and shape to an anonymous caller for no benefit.
+		// Keep the read error out of the response: the caller is anonymous.
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid request body")
 	}
 

@@ -1,4 +1,4 @@
-.PHONY: up down dev api web worker build test lint tidy fmt migrate migrate-down migrate-status sqlc seed admin-grant swagger
+.PHONY: up down dev api web worker build test test-integration lint tidy fmt migrate migrate-down migrate-status sqlc seed admin-grant swagger
 
 ## Start Postgres + Redis in the background
 up:
@@ -59,14 +59,20 @@ build:
 	cd apps/backend && go build -o bin/api ./cmd/api && go build -o bin/worker ./cmd/worker
 	cd apps/frontend && pnpm build
 
-## Run backend tests
+## Run backend tests (integration tests skip unless DATABASE_URL/REDIS_URL are set)
 test:
 	cd apps/backend && go test ./...
 
+## Run all backend tests against throwaway Postgres + Redis containers, e.g.
+##   make test-integration ARGS="-run TestBilling"
+test-integration:
+	@./scripts/test-integration.sh $(ARGS)
+
 ## Lint the backend (golangci-lint if installed, else go vet)
+## Uses go.mod's Go version: golangci-lint cannot read a newer toolchain's export data.
 lint:
 	@cd apps/backend && if command -v golangci-lint >/dev/null 2>&1; then \
-		golangci-lint run; \
+		GOTOOLCHAIN=go$$(awk '/^go /{print $$2}' go.mod) golangci-lint run; \
 	else \
 		echo "golangci-lint not found, falling back to go vet (CI runs golangci-lint v2.12.2)"; \
 		go vet ./...; \
