@@ -279,6 +279,20 @@ avoid re-introducing:
   nothing. This also depends on the global Echo middleware stack staying
   body-blind (Recover, RequestID, the request logger all are; nothing that
   reads a body may be added globally).
+- **One Customer per org, guaranteed twice.** The Stripe idempotency key is
+  derived from the organization id, so concurrent creates return the same
+  Customer; this also covers an org with no `org_subscriptions` row yet. Then
+  `ClaimOrgStripeCustomer` updates only `WHERE stripe_customer_id IS NULL`, so
+  Postgres records one id and the losing request re-reads it. One gap remains:
+  an org with no row has nowhere to store the id, so a second checkout after
+  the idempotency key expires creates a stray Customer. It has no subscription
+  and carries `metadata.organization_id`, so nothing is double-charged or
+  misattributed. Inserting a row to close the gap was rejected: an org with no
+  row resolves to unlimited, so clicking "Upgrade" would silently tighten its
+  limits.
+- **The success page grants nothing.** `success_url` does not use Stripe's
+  `{CHECKOUT_SESSION_ID}` template, because only the webhook still arrives when
+  a customer closes the tab at the moment of payment.
 - **Idempotency and out-of-order delivery** are two different problems with
   two different fixes. `stripe_events` (event id as primary key, claimed
   inside the same transaction as the state change it guards) stops an
