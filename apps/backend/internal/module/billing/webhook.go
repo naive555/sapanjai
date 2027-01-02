@@ -15,21 +15,14 @@ import (
 	"github.com/sapanjai/backend/internal/shared/apperror"
 )
 
-// freePlanName is the plan a cancelled subscription falls back to. It is the
-// name cmd/seed creates, and the name plans are addressed by everywhere else
-// a plan has to be named rather than chosen (GetPlanByName). A deployment
-// that has renamed or removed it gets an error log and NO plan change --
-// leaving the org on what it had is strictly better than guessing, and far
-// better than deleting its subscription row.
+// freePlanName is the plan a cancelled subscription falls back to, as created
+// by cmd/seed. If it is missing, the org keeps its current plan and an error is
+// logged.
 const freePlanName = "free"
 
-// handledEventTypes is the exact set POST /billing/webhook acts on.
-//
-// Anything else -- and a Stripe account will happily send hundreds of other
-// types -- is answered 200 and dropped without being recorded in
-// stripe_events. 200 rather than 4xx because Stripe retries a non-2xx for
-// days and eventually disables the endpoint, which would take the ones that
-// DO matter down with it.
+// handledEventTypes lists the events the webhook acts on. Others get a 200 and
+// are not recorded: Stripe retries a non-2xx for days, then disables the
+// endpoint.
 var handledEventTypes = map[string]struct{}{
 	eventCheckoutSessionCompleted: {},
 	eventSubscriptionCreated:      {},
@@ -39,35 +32,17 @@ var handledEventTypes = map[string]struct{}{
 	eventInvoicePaymentFailed:     {},
 }
 
-// planAssigner is the subset of *subscription.Service the webhook depends
-// on, following internal/module/admin's subscriptionResolver: a narrow
-// interface declared by the consumer and injected from server.go, so the
-// org_subscriptions upsert has exactly one implementation (plan invariant
-// 5).
-//
-// AssignPlanTx rather than AssignPlan, because the whole reconciliation --
-// the stripe_events claim included -- runs in one transaction. See
-// Service.reconcile for why that matters and subscription.PlanWriter for
-// why extending the seam was the right resolution rather than growing an
-// upsert here.
+// planAssigner is the subset of *subscription.Service the webhook needs. It
+// takes a writer so the plan change joins the webhook's transaction.
 type planAssigner interface {
 	AssignPlanTx(ctx context.Context, w subscription.PlanWriter, organizationID, planID uuid.UUID) error
 }
 
 var _ planAssigner = (*subscription.Service)(nil)
 
-// HandleWebhook verifies, deduplicates, and reconciles one Stripe webhook
-// delivery. payload MUST be the exact bytes Stripe sent -- see the handler.
-//
-// Error surface, all of it observable by an unauthenticated caller and
-// therefore deliberately uninformative:
-//
-//   - no webhook secret configured -> 501 BILLING_NOT_CONFIGURED
-//   - bad/absent/stale signature   -> 400 WEBHOOK_SIGNATURE_INVALID, and
-//     nothing whatsoever is written: verification happens before the first
-//     database call, not after.
-//   - anything else                -> the error propagates to a 500, which
-//     is what makes Stripe retry.
+// HandleWebhook verifies and reconciles one Stripe delivery. payload must be
+// the exact bytes Stripe sent. Nothing is written before the signature is
+// verified, and any later error becomes a 500 so that Stripe retries.
 func (s *Service) HandleWebhook(ctx context.Context, payload []byte, signature string) error {
 	if s.webhooks == nil {
 		return apperror.New(apperror.BillingNotConfigured)
@@ -75,9 +50,7 @@ func (s *Service) HandleWebhook(ctx context.Context, payload []byte, signature s
 
 	event, err := s.webhooks.ConstructEvent(payload, signature)
 	if err != nil {
-		// The SDK's error (ErrNotSigned / ErrInvalidHeader /
-		// ErrNoValidSignature / ErrTooOld, or a decode failure). Never the
-		// payload, never the signature header, never the secret.
+		// Never log the payload, the signature header or the secret.
 		s.log.Warn("stripe webhook rejected", "error", err)
 		return apperror.New(apperror.WebhookSignatureInvalid)
 	}
@@ -85,36 +58,9 @@ func (s *Service) HandleWebhook(ctx context.Context, payload []byte, signature s
 	return s.reconcile(ctx, event)
 }
 
-// reconcile claims the event and applies it, in ONE transaction.
-//
-// # Where the event is claimed, and why it is here
-//
-// stripe_events gives replay protection, but WHERE the claim happens decides
-// what a mid-processing failure costs:
-//
-//   - Claim in its own transaction, then process: a failure afterwards
-//     leaves the event permanently marked handled, so Stripe's retry finds
-//     a duplicate id and does nothing. The state change is lost forever,
-//     silently, with no error left anywhere to find it by.
-//   - Process first, claim after: a crash in between reprocesses the event
-//     on retry, which for a plan assignment is harmless but for anything
-//     non-idempotent would not be.
-//
-// So both happen in one transaction (CLAUDE.md: "multi-step writes run in
-// transactions"). A conflict on the claim means already-processed and the
-// transaction commits having done nothing; a failure during processing
-// rolls the claim back with it, so the retry Stripe was always going to
-// send works exactly as designed.
-//
-// The collision that resolution creates with plan invariant 5 -- billing
-// owns no upsert and must call subscription.Service.AssignPlan, which runs
-// on the plain store and would open its OWN connection outside this
-// transaction -- is resolved by extending the seam rather than duplicating
-// it: subscription.Service.AssignPlanTx takes a writer, AssignPlan is that
-// same method bound to the subscription service's own store, and this
-// passes the tx-bound db.Querier. There is still exactly one
-// org_subscriptions upsert in the codebase and it still lives in
-// internal/module/subscription.
+// reconcile claims the event and applies it in one transaction. If the claim
+// committed first and processing then failed, Stripe's retry would look like a
+// duplicate and the change would be lost silently.
 func (s *Service) reconcile(ctx context.Context, event webhookEvent) error {
 	if _, ok := handledEventTypes[event.Type]; !ok {
 		// Not an error and not recorded: nothing here will ever act on it,
@@ -128,8 +74,7 @@ func (s *Service) reconcile(ctx context.Context, event webhookEvent) error {
 	err := s.store.WithTx(ctx, func(q db.Querier) error {
 		if _, err := q.ClaimStripeEvent(ctx, db.ClaimStripeEventParams{ID: event.ID, Type: event.Type}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				// ON CONFLICT DO NOTHING matched: this exact event has been
-				// processed before. Commit having changed nothing.
+				// Already processed: commit without changing anything.
 				s.log.Info("stripe webhook replay ignored",
 					"event_id", event.ID, "event_type", event.Type)
 				return nil
@@ -145,12 +90,9 @@ func (s *Service) reconcile(ctx context.Context, event webhookEvent) error {
 		return err
 	}
 
-	// Audit AFTER the commit, on the pool rather than the transaction: a
-	// best-effort write (CLAUDE.md) must not be able to roll back the
-	// reconciliation it is describing, and taking a second connection while
-	// holding the org_subscriptions row lock is exactly the shape that
-	// deadlocks a saturated pool. There is no actor id -- Stripe is not a
-	// user -- so the row carries the organization only.
+	// Audit after the commit, outside the transaction: a failed audit write must
+	// not roll back the reconciliation, and taking a second connection while
+	// holding the row lock can deadlock a full pool.
 	if applied != nil {
 		metadata, _ := json.Marshal(map[string]string{
 			"eventType": event.Type,
@@ -163,23 +105,17 @@ func (s *Service) reconcile(ctx context.Context, event webhookEvent) error {
 	return nil
 }
 
-// appliedEvent is what a successful reconciliation wants to say afterwards.
-// Deliberately no Stripe customer or subscription id: audit_logs is not a
-// second billing record (plan invariant 1), and those ids are what the
-// admin console's own views are for.
+// appliedEvent is what gets audited. It omits Stripe ids on purpose: audit_logs
+// is not a billing record.
 type appliedEvent struct {
 	OrganizationID uuid.UUID
 	PlanID         string
 	Status         string
 }
 
-// applyEvent reconciles one verified, freshly-claimed event onto
-// org_subscriptions, inside the caller's transaction.
-//
-// Returning (nil, nil) means "nothing to do, and retrying will not change
-// that" -- an unmappable event, or one older than what is already stored.
-// The caller commits, so the event stays claimed and a redelivery is a
-// cheap no-op rather than another fruitless resolution attempt.
+// applyEvent reconciles one claimed event inside the caller's transaction.
+// (nil, nil) means there is nothing to do and a retry would not help, so the
+// event stays claimed.
 func (s *Service) applyEvent(ctx context.Context, q db.Querier, event webhookEvent) (*appliedEvent, error) {
 	state := event.State
 
@@ -188,9 +124,7 @@ func (s *Service) applyEvent(ctx context.Context, q db.Querier, event webhookEve
 		return nil, err
 	}
 	if organizationID == uuid.Nil {
-		// Neither metadata nor any recorded Stripe id maps this to a
-		// tenant. Retrying cannot fix that, so it is logged loudly and
-		// dropped rather than retried forever.
+		// A retry cannot fix this, so log it and drop the event.
 		s.log.Error("stripe webhook could not be mapped to an organization",
 			"event_id", event.ID, "event_type", event.Type)
 		return nil, nil
@@ -200,15 +134,9 @@ func (s *Service) applyEvent(ctx context.Context, q db.Querier, event webhookEve
 	hasRow := true
 	switch {
 	case err == nil:
-		// Out-of-order protection (migration 00016). Stripe retries and can
-		// deliver out of order, and stripe_events only stops an exact
-		// replay -- a stale customer.subscription.updated is a different
-		// event id and would otherwise regress the plan or the status.
-		//
-		// STRICTLY older is rejected; an equal timestamp is applied. Stripe
-		// event timestamps are whole seconds, so a tie is genuinely
-		// ambiguous and last-writer-wins is the only answer available
-		// without a monotonic version Stripe does not publish.
+		// A stale event has its own id, so stripe_events does not stop it.
+		// Reject only strictly older ones: Stripe timestamps are whole seconds,
+		// so on a tie the last writer wins.
 		if current.StripeEventAt.Valid && event.Created.Before(current.StripeEventAt.Time) {
 			s.log.Info("stripe webhook ignored as stale",
 				"event_id", event.ID, "event_type", event.Type,
@@ -216,9 +144,7 @@ func (s *Service) applyEvent(ctx context.Context, q db.Querier, event webhookEve
 			return nil, nil
 		}
 	case errors.Is(err, pgx.ErrNoRows):
-		// No org_subscriptions row yet -- the normal state of an org that
-		// has never been assigned a plan (billing never creates one; see
-		// Service.ensureCustomer). AssignPlanTx below creates it.
+		// Normal for an org never assigned a plan; AssignPlanTx creates the row.
 		hasRow = false
 	default:
 		return nil, err
@@ -229,21 +155,16 @@ func (s *Service) applyEvent(ctx context.Context, q db.Querier, event webhookEve
 		return nil, err
 	}
 	if planID != uuid.Nil {
-		// The ONE entitlement write, and it goes through the subscription
-		// service's own upsert -- whose ON CONFLICT sets plan_id and
-		// updated_at and deliberately does not touch custom_limits, so an
-		// admin override survives a billing event (plan invariant 2).
+		// The only entitlement write. It leaves custom_limits alone, so an admin
+		// override survives a billing event.
 		if err := s.subs.AssignPlanTx(ctx, q, organizationID, planID); err != nil {
 			return nil, err
 		}
 		hasRow = true
 	}
 	if !hasRow {
-		// Nothing to update and no plan to create a row with (an invoice
-		// event for an org whose subscription.created never arrived, or a
-		// Price missing from the catalogue). Recording Stripe columns
-		// would mean inventing an entitlement row, which is exactly what
-		// invariant 5 reserves for AssignPlan.
+		// Do not create a row just to store Stripe columns: it would also set
+		// the org's entitlement.
 		s.log.Error("stripe webhook has no plan and no subscription row to update",
 			"event_id", event.ID, "event_type", event.Type,
 			"organization_id", organizationID.String())
@@ -261,19 +182,14 @@ func (s *Service) applyEvent(ctx context.Context, q db.Querier, event webhookEve
 	}, nil
 }
 
-// updateParams maps the event onto the Stripe-linkage columns.
-//
-// Every optional field left nil means "leave the stored value alone"
-// (UpdateOrgStripeSubscription COALESCEs each one), because the handled
-// event types carry different subsets and an absent field must never erase
-// what an earlier event learned.
+// updateParams maps the event onto the Stripe columns. A nil field keeps the
+// stored value, because each event type carries only some of them.
 func (s *Service) updateParams(organizationID uuid.UUID, event webhookEvent) db.UpdateOrgStripeSubscriptionParams {
 	state := event.State
 	params := db.UpdateOrgStripeSubscriptionParams{
 		OrganizationID: organizationID,
-		// The watermark this event establishes. Written on every applied
-		// event, including one that only refreshed a status, so a later
-		// straggler is measured against the newest thing actually applied.
+		// Advance on every applied event, so later stragglers are compared with
+		// the newest one.
 		StripeEventAt:     event.Created,
 		ClearSubscription: state.Cancelled,
 	}
@@ -284,13 +200,8 @@ func (s *Service) updateParams(organizationID uuid.UUID, event webhookEvent) db.
 	}
 
 	if state.Cancelled {
-		// Plan decision 4: stripe_subscription_id IS NULL is the canonical
-		// "not paying" signal, so a cancellation clears the column (via
-		// ClearSubscription above) instead of leaving it pointing at a dead
-		// Stripe object. The Customer is kept -- it is reused if they come
-		// back. cancel_at_period_end goes false because there is no longer
-		// a period to cancel at; leaving it true would read as "cancelling"
-		// forever next to a NULL subscription.
+		// A NULL stripe_subscription_id means "not paying", so cancelling clears
+		// it (ClearSubscription above). The Customer is kept for a later return.
 		status, cancelAtPeriodEnd := statusCanceled, false
 		params.Status = &status
 		params.CancelAtPeriodEnd = &cancelAtPeriodEnd
@@ -314,31 +225,10 @@ func (s *Service) updateParams(organizationID uuid.UUID, event webhookEvent) db.
 	return params
 }
 
-// resolveOrganization maps an event back to a tenant, database first.
-//
-// Three sources, and the order is the tenant-isolation property:
-//
-//  1. org_subscriptions.stripe_subscription_id
-//  2. org_subscriptions.stripe_customer_id
-//  3. the organization_id this integration wrote into Stripe metadata (and
-//     into the Session's client_reference_id) at checkout.
-//
-// 1 and 2 are backed by the partial unique indexes from migration 00013, so
-// each resolves to exactly one organization and an event carrying org A's
-// identifiers cannot land on org B's row no matter what its metadata says.
-// That is why they come first: metadata is editable in the Stripe dashboard
-// and is a snapshot, while the recorded linkage is this system's own,
-// uniqueness-enforced mapping.
-//
-// 3 is not redundant -- it is the ONLY source that works for the first
-// event of a new subscription, when nothing has been recorded yet (an org
-// with no org_subscriptions row has nowhere to have stored a customer id;
-// see Service.ensureCustomer). It is also the copy that stays attached to
-// the Subscription object months later, which is why Service.Checkout
-// writes it to the subscription as well as the session.
-//
-// A disagreement between 3 and the recorded linkage is logged and the
-// database wins.
+// resolveOrganization maps an event to a tenant. Recorded Stripe ids come
+// first: they are unique per organization, so one org's event cannot land on
+// another's row. Metadata can be edited in the Stripe dashboard, so it is only
+// the fallback, needed for a new subscription's first event.
 func (s *Service) resolveOrganization(ctx context.Context, q db.Querier, state subscriptionState) (uuid.UUID, error) {
 	var recorded uuid.UUID
 
@@ -381,20 +271,10 @@ func (s *Service) resolveOrganization(ctx context.Context, q db.Querier, state s
 	return fromMetadata, nil
 }
 
-// resolvePlan decides which entitlement plan the event puts the org on, or
-// uuid.Nil for "do not touch plan_id".
-//
-// Price id first, metadata second, and that order is load-bearing: the
-// Customer Portal lets a customer switch plans with this application not
-// involved at all, which changes the Price on the subscription while
-// leaving the plan_id stamped into metadata at checkout frozen at whatever
-// they originally bought. Trusting metadata there bills them for the new
-// plan and entitles them to the old one.
-//
-// Invoice events resolve NOTHING here by construction -- invoiceState
-// deliberately does not carry a plan id, and an invoice has no Price of its
-// own -- so invoice.paid can refresh a status and a period without ever
-// being able to walk a Portal-driven plan change backwards.
+// resolvePlan returns the plan the event puts the org on, or uuid.Nil to leave
+// plan_id alone. The Price must win over metadata: a plan switch in the
+// Customer Portal changes only the Price, so trusting metadata would bill for
+// the new plan and grant the old one.
 func (s *Service) resolvePlan(ctx context.Context, q db.Querier, state subscriptionState) (uuid.UUID, error) {
 	if state.Cancelled {
 		plan, err := q.GetPlanByName(ctx, freePlanName)
@@ -415,10 +295,8 @@ func (s *Service) resolvePlan(ctx context.Context, q db.Querier, state subscript
 		case err == nil:
 			return plan.ID, nil
 		case errors.Is(err, pgx.ErrNoRows):
-			// A Price that exists in Stripe but not in plan_prices. Worth
-			// shouting about -- somebody is being charged for something
-			// this catalogue cannot name -- but the metadata fallback below
-			// may still land it on the right plan.
+			// Someone is being charged for a Price we do not know. Log it, then
+			// try the metadata below.
 			s.log.Error("stripe price is not in the plan_prices catalogue",
 				"stripe_price_id", state.PriceID)
 		default:
@@ -434,10 +312,8 @@ func (s *Service) resolvePlan(ctx context.Context, q db.Querier, state subscript
 		s.log.Error("stripe metadata plan_id is not a uuid")
 		return uuid.Nil, nil
 	}
-	// Confirmed against the catalogue before it is assigned: metadata is a
-	// string somebody could have edited in the Stripe dashboard, and
-	// UpsertOrgSubscription would otherwise fail on the foreign key in a
-	// way that reads as an internal error.
+	// Metadata can be edited in the Stripe dashboard, so check that the plan
+	// exists rather than fail on the foreign key.
 	switch _, err := q.GetPlanByID(ctx, planID); {
 	case err == nil:
 		return planID, nil
