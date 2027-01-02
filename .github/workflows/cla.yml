@@ -11,6 +11,10 @@ on:
   # pull_request_target runs in the BASE repository's context, so it can write the
   # signature file on a fork PR. That is only safe because no step below checks out
   # or executes the pull request's code — do not add actions/checkout to this job.
+  #
+  # GitHub blocks this event on public repositories by default. The repository's
+  # "Allow CLA workflow events" Actions policy permits both events below; without
+  # it every run is a startup_failure, which does not show up in the PR's checks.
   pull_request_target:
     types: [opened, synchronize, reopened, closed]
   issue_comment:
