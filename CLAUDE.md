@@ -93,6 +93,8 @@ make worker    # run the background job runner (terminal 3, optional)
 make migrate   # goose up          make seed   # default plans
 make sqlc      # regen query code  make test   # go test ./... (backend only)
 make swagger   # regen OpenAPI docs (swaggo)
+make test-integration  # all backend tests on throwaway Postgres + Redis; the tests
+               # delete rows, so never run them against the dev database
 make lint      # golangci-lint if installed, else go vet (backend only —
                # frontend lint/typecheck/test run from apps/frontend/: pnpm lint / pnpm exec tsc --noEmit / pnpm test)
 ```

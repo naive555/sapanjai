@@ -28,7 +28,7 @@ There is no process manager tying these together; they are separate terminals by
 ## Before you open the pull request
 
 ```
-make test                      # backend
+make test-integration          # backend, on throwaway Postgres + Redis (requires Docker)
 make lint                      # backend
 
 cd apps/frontend

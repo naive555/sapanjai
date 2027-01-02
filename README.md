@@ -541,9 +541,12 @@ kubectl apply -f k8s/ -R
 ## Testing
 
 ```bash
-make test    # go test ./...
-make lint    # golangci-lint if installed, else go vet ./...
+make test              # go test ./... — integration tests skip without a database
+make test-integration  # everything, against throwaway Postgres + Redis containers
+make lint              # golangci-lint if installed, else go vet ./...
 ```
+
+Use `make test-integration` rather than exporting your development `DATABASE_URL`: the integration tests delete rows, including everything in `email_outbox`.
 
 Two layers:
 
@@ -577,6 +580,7 @@ make worker          # run the background job runner
 
 make build           # backend binaries + frontend production build
 make test            # go test ./...
+make test-integration  # all tests, on throwaway Postgres + Redis (requires Docker)
 make lint            # golangci-lint if installed, else go vet ./...
 make fmt             # go fmt ./...
 make tidy            # go mod tidy
