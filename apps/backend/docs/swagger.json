@@ -3504,7 +3504,8 @@
                     "type": "boolean"
                 },
                 "password": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 1024
                 },
                 "reason": {
                     "type": "string",
@@ -3566,7 +3567,8 @@
                     "type": "string"
                 },
                 "password": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 1024
                 }
             }
         },
@@ -4040,7 +4042,8 @@
             ],
             "properties": {
                 "password": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 1024
                 },
                 "role": {
                     "type": "string",
@@ -4302,7 +4305,8 @@
                     "type": "string"
                 },
                 "password": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 1024
                 }
             }
         },
@@ -4364,6 +4368,7 @@
                 },
                 "password": {
                     "type": "string",
+                    "maxLength": 1024,
                     "minLength": 8
                 }
             }
@@ -4377,6 +4382,7 @@
             "properties": {
                 "password": {
                     "type": "string",
+                    "maxLength": 1024,
                     "minLength": 8
                 },
                 "token": {

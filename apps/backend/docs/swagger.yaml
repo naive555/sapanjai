@@ -47,6 +47,7 @@ definitions:
       banned:
         type: boolean
       password:
+        maxLength: 1024
         type: string
       reason:
         maxLength: 500
@@ -87,6 +88,7 @@ definitions:
       confirm:
         type: string
       password:
+        maxLength: 1024
         type: string
     required:
     - confirm
@@ -404,6 +406,7 @@ definitions:
   internal_module_admin.PlatformRoleRequest:
     properties:
       password:
+        maxLength: 1024
         type: string
       role:
         enum:
@@ -574,6 +577,7 @@ definitions:
       email:
         type: string
       password:
+        maxLength: 1024
         type: string
     required:
     - email
@@ -614,6 +618,7 @@ definitions:
       email:
         type: string
       password:
+        maxLength: 1024
         minLength: 8
         type: string
     required:
@@ -623,6 +628,7 @@ definitions:
   internal_module_auth.ResetPasswordRequest:
     properties:
       password:
+        maxLength: 1024
         minLength: 8
         type: string
       token:
