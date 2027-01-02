@@ -142,7 +142,7 @@ type ListActivePlanPricesForPublicPlansRow struct {
 	Interval   string    `json:"interval"`
 }
 
-// Step 9 of .claude/plans/2026-09-13-billing-and-usage-metering.md: the
+// Step 9 of .claude/plans/archives/2026-09-13-billing-and-usage-metering.md: the
 // price rows behind GET /plans' `prices` array (internal/module/subscription).
 // One query for every public plan's active prices, not N+1 per plan --
 // joins against plans.is_public rather than taking a list of plan ids, so

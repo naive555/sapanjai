@@ -48,8 +48,7 @@ SELECT count(*) FROM usage_events
 WHERE occurred_at >= sqlc.arg('since')::timestamp;
 
 -- name: CountUsageEventsForOrgSince :one
--- Step 5 of docs/12-billing-and-metering.md (not yet written; see
--- .claude/plans/2026-09-13-billing-and-usage-metering.md): the current
+-- The quota check's read side (docs/12-billing-and-metering.md): the current
 -- tool-call count subscription.Service.EnforceLimit checks against
 -- max_tool_calls_per_month before a tools/call dispatches
 -- (internal/module/mcp/service.go). Counts usage_events directly rather
@@ -86,7 +85,7 @@ WHERE action = 'mcp.tool.called'
   AND created_at >= sqlc.arg('since')::timestamp;
 
 -- name: ListUsageRollupsForOrgPeriod :many
--- Step 9 of .claude/plans/2026-09-13-billing-and-usage-metering.md: the
+-- Step 9 of .claude/plans/archives/2026-09-13-billing-and-usage-metering.md: the
 -- per-tool breakdown behind GET /billing/usage's `byTool` field
 -- (internal/module/billing). Reads usage_rollups, NOT usage_events, unlike
 -- CountUsageEventsForOrgSince above -- deliberately, and asymmetrically.

@@ -240,7 +240,7 @@ type Querier interface {
 	// lock-and-limit happens exactly once.
 	ClaimPendingEmails(ctx context.Context, arg ClaimPendingEmailsParams) ([]EmailOutbox, error)
 	// Webhook idempotency (step 7 of
-	// .claude/plans/2026-09-13-billing-and-usage-metering.md). Stripe retries,
+	// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md). Stripe retries,
 	// so the same event id can arrive many times; the id is the primary key of
 	// stripe_events (migration 00013), so the second delivery conflicts.
 	//
@@ -276,8 +276,7 @@ type Querier interface {
 	CountConnectorsByOrg(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountMembershipsByOrg(ctx context.Context, organizationID uuid.UUID) (int64, error)
 	CountSuperadmins(ctx context.Context) (int64, error)
-	// Step 5 of docs/12-billing-and-metering.md (not yet written; see
-	// .claude/plans/2026-09-13-billing-and-usage-metering.md): the current
+	// The quota check's read side (docs/12-billing-and-metering.md): the current
 	// tool-call count subscription.Service.EnforceLimit checks against
 	// max_tool_calls_per_month before a tools/call dispatches
 	// (internal/module/mcp/service.go). Counts usage_events directly rather
@@ -445,7 +444,7 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserTOTP(ctx context.Context, userID uuid.UUID) (UserTotp, error)
-	// Step 9 of .claude/plans/2026-09-13-billing-and-usage-metering.md: the
+	// Step 9 of .claude/plans/archives/2026-09-13-billing-and-usage-metering.md: the
 	// price rows behind GET /plans' `prices` array (internal/module/subscription).
 	// One query for every public plan's active prices, not N+1 per plan --
 	// joins against plans.is_public rather than taking a list of plan ids, so
@@ -494,7 +493,7 @@ type Querier interface {
 	// deliberately unfiltered.
 	ListPublicPlans(ctx context.Context) ([]Plan, error)
 	ListRolesByOrg(ctx context.Context, organizationID uuid.UUID) ([]Role, error)
-	// Step 9 of .claude/plans/2026-09-13-billing-and-usage-metering.md: the
+	// Step 9 of .claude/plans/archives/2026-09-13-billing-and-usage-metering.md: the
 	// per-tool breakdown behind GET /billing/usage's `byTool` field
 	// (internal/module/billing). Reads usage_rollups, NOT usage_events, unlike
 	// CountUsageEventsForOrgSince above -- deliberately, and asymmetrically.

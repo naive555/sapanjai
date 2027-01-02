@@ -162,7 +162,7 @@ Recorded actions: `user.login`, `user.register`, `org.created`, `org.member.invi
 
 ### Billing (`/billing`)
 
-Stripe Checkout/Portal integration and usage metering for the `.claude/plans/2026-09-13-billing-and-usage-metering.md` billing plan. `internal/module/billing`. Every route except the webhook sits on the caller's active organization (`x-organization-id`, resolved the same way every other org-scoped route resolves it) — never a body field, so there is no input through which a caller can act on an organization it is not a member of.
+Stripe Checkout/Portal integration and usage metering for the `.claude/plans/archives/2026-09-13-billing-and-usage-metering.md` billing plan. `internal/module/billing`. Every route except the webhook sits on the caller's active organization (`x-organization-id`, resolved the same way every other org-scoped route resolves it) — never a body field, so there is no input through which a caller can act on an organization it is not a member of.
 
 | Method/Path | Guard | Body | Behavior |
 | ----------- | ----- | ---- | -------- |

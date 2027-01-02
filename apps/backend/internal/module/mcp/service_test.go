@@ -253,7 +253,7 @@ func TestResolveConnector_PropagatesNotFound(t *testing.T) {
 }
 
 // ---- recordUsage: the usage_events ledger (step 3 of
-// .claude/plans/2026-09-13-billing-and-usage-metering.md) ----
+// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md) ----
 
 // fakeUsageRecorder is a usageRecorder test double: records every call it
 // receives and, when err is set, fails every one of them — used to prove a
@@ -380,7 +380,7 @@ func TestRecordUsage_NilRecorderIsSafe(t *testing.T) {
 }
 
 // ---- quota: max_tool_calls_per_month enforcement (step 5 of
-// .claude/plans/2026-09-13-billing-and-usage-metering.md) ----
+// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md) ----
 
 // fakeQuotaEnforcer is a quotaEnforcer test double, hand-mocked exactly like
 // fakeConnectorGetter above: it records every call so a test can assert both

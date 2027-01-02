@@ -58,7 +58,7 @@ const (
 	// ActionMCPQuotaExceeded is written when a tools/call is refused because
 	// its organization has used its entire max_tool_calls_per_month quota
 	// for the current UTC calendar month — step 5 of
-	// .claude/plans/2026-09-13-billing-and-usage-metering.md. Kept distinct
+	// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md. Kept distinct
 	// from ActionMCPRateLimitHit even though both are quota failures rather
 	// than authorization ones: a rate-limit hit is a transient upstream-API
 	// throttle a client should retry shortly, while a quota-exceeded refusal
@@ -112,9 +112,8 @@ const (
 	ActionAdminPlanPriceActivated   = "admin.plan_price.activated"
 	ActionAdminPlanPriceDeactivated = "admin.plan_price.deactivated"
 
-	// ActionAdminImpersonationStarted is declared now but not yet written —
-	// Phase 4 (impersonation) is the only caller, and is out of this
-	// phase's scope.
+	// ActionAdminImpersonationStarted is written by admin.Service when staff
+	// mint an impersonation token.
 	ActionAdminImpersonationStarted = "admin.impersonation.started"
 
 	// ---- Billing (internal/module/billing) ----

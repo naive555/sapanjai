@@ -1,6 +1,6 @@
 -- name: ClaimStripeEvent :one
 -- Webhook idempotency (step 7 of
--- .claude/plans/2026-09-13-billing-and-usage-metering.md). Stripe retries,
+-- .claude/plans/archives/2026-09-13-billing-and-usage-metering.md). Stripe retries,
 -- so the same event id can arrive many times; the id is the primary key of
 -- stripe_events (migration 00013), so the second delivery conflicts.
 --

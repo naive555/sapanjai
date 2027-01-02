@@ -3,7 +3,7 @@
 // already has a Stripe Customer.
 //
 // Three boundaries define this package, all of them from
-// .claude/plans/2026-09-13-billing-and-usage-metering.md:
+// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md:
 //
 //   - Stripe is the billing record; org_subscriptions.plan_id is the
 //     entitlement record (invariant 1). This package never answers "what may

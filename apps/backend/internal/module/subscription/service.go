@@ -105,7 +105,7 @@ func (s *Service) GetSubscription(ctx context.Context, organizationID uuid.UUID)
 // own pool connection.
 //
 // It exists for internal/module/billing's Stripe webhook (step 7 of
-// .claude/plans/2026-09-13-billing-and-usage-metering.md), which must claim
+// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md), which must claim
 // the event id in stripe_events and move the org's plan in ONE transaction:
 // claiming in a separate transaction and then failing would leave the event
 // permanently marked handled, turning Stripe's retry into a silent no-op.
