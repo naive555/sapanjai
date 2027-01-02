@@ -230,9 +230,16 @@ off-network request gets a 404 before authenticating at all, which is the
 control's actual job), but it is **not** a substitute for restricting who can
 reach the console's UI in the first place — that has to happen in front of
 `web` (Railway access control on the `web` service, a WAF rule, or a VPN
-requirement) if per-office/VPN granularity is required. See
-`internal/server/server.go`'s `e.IPExtractor` comment for the full trust
-chain this depends on.
+requirement) if per-office/VPN granularity is required.
+
+`e.IPExtractor` is set explicitly because Echo's default trusts any
+`X-Forwarded-For`, so a direct caller could claim an allowlisted address and
+forge the IP in admin audit entries. With it set, Echo walks the header from the
+right, skips loopback and private-network hops, and takes the first address
+left. Two ways to recover the staff member's real address were rejected:
+trusting a header set by Railway's edge in front of `web`, which this codebase
+cannot verify, and having the console bypass `web`'s proxy, which is a larger
+architecture change.
 
 `ADMIN_REQUIRE_2FA` (default `true`) gates every `/admin` route except
 `POST /admin/2fa/{enroll,confirm,verify}` behind a confirmed TOTP step-up,

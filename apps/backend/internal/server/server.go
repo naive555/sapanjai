@@ -49,57 +49,11 @@ func New(cfg *config.Config, log *slog.Logger, pool *pgxpool.Pool, rdb *redis.Cl
 	e.HideBanner = true
 	e.HidePort = true
 
-	// e.IPExtractor governs c.RealIP() everywhere it's read: the
-	// /admin ADMIN_IP_ALLOWLIST check (internal/middleware.IPAllowlist)
-	// and the ip field in every admin audit entry
-	// (internal/module/admin/handler.go's adminContext). Echo's default
-	// (no IPExtractor set) trusts X-Forwarded-For unconditionally, which is
-	// exactly the hole an off-network caller would use to both fabricate
-	// audit evidence and walk through the allowlist by claiming to be an
-	// allowed address.
-	//
-	// TrustLoopback/TrustPrivateNet cover the two hops this deployment
-	// actually has (docs/09-railway-deploy.md): Railway's edge reaches a
-	// container over its private network (IPv6 ULA — "IPv6-only private
-	// network" in that doc), and apps/frontend's own proxy
-	// (app/api/[...path]/route.ts) reaches this API the same way in
-	// docker-compose/k8s. Echo walks the X-Forwarded-For chain from the
-	// right, skipping every hop in those trusted ranges, and returns the
-	// first entry that isn't — see the vendored
-	// github.com/labstack/echo/v4/ip.go for the exact algorithm.
-	//
-	// The half this does NOT solve by itself: route.ts used to forward an
-	// INBOUND X-Forwarded-For/X-Real-IP verbatim, so a caller could inject
-	// a fabricated chain before it ever reached this extractor — no amount
-	// of trust-range configuration here can tell a forged chain from a
-	// genuine one after the fact once attacker input and proxy input share
-	// the same header. route.ts now strips both headers unconditionally on
-	// every request (see its own comment) rather than trying to sanitize
-	// them, which is the fix ip.go's own doc explicitly calls for: "never
-	// forget to configure the outermost proxy... not to pass through
-	// incoming headers."
-	//
-	// The consequence worth stating plainly (also spelled out in
-	// docs/09-railway-deploy.md's "Admin console" section): for every
-	// request that reaches this API through the frontend proxy — which is
-	// 100% of the admin console's browser traffic, since it is same-origin
-	// through /api/admin/* like every other page — c.RealIP() now resolves
-	// to the FRONTEND'S OWN private-network address, not the staff member's
-	// real one. There is no hop left standing between "attacker-controlled"
-	// and this API that could carry that information trustworthily without
-	// either (a) this API trusting a header set by Railway's edge for the
-	// browser-facing hop into the frontend, which cannot be verified from
-	// this codebase and is deliberately not assumed, or (b) the admin
-	// console bypassing the frontend proxy entirely, which is a bigger
-	// architecture change outside this phase's scope. ADMIN_IP_ALLOWLIST is
-	// therefore a real control against internet-wide scanning of this API's
-	// public /admin/* routes (its stated purpose — Task 6.2's off-network
-	// scanner gets a 404), but it is NOT a per-staff-office/VPN control for
-	// traffic through the console's normal path: an operator who needs that
-	// granularity must enforce it at the platform edge in front of the
-	// frontend (Railway access control, a WAF rule, or a VPN requirement),
-	// not through this backend. This is the honest state of the control,
-	// not a bug to fix in a later phase.
+	// Echo's default trusts any X-Forwarded-For, which would let a caller forge
+	// audit IPs and pass ADMIN_IP_ALLOWLIST. Trusting only loopback and private
+	// hops is safe because the frontend proxy (route.ts) strips inbound
+	// forwarding headers. For proxied traffic c.RealIP() is therefore the
+	// frontend's own address, not the user's: see docs/09-railway-deploy.md.
 	e.IPExtractor = echo.ExtractIPFromXFFHeader(echo.TrustLoopback(true), echo.TrustPrivateNet(true))
 
 	e.HTTPErrorHandler = newErrorHandler(log)
@@ -122,11 +76,8 @@ func New(cfg *config.Config, log *slog.Logger, pool *pgxpool.Pool, rdb *redis.Cl
 	tokenSvc := auth.NewTokenService(cfg)
 	auditSvc := auditlog.NewService(store, log)
 
-	// The API only ever enqueues verification mail (email_outbox); it never
-	// talks to Resend itself (internal/job/emaildispatch, run by the
-	// worker, is the only sender) — see CLAUDE.md's Background worker
-	// bullet. NewRenderer parses the embedded templates once at boot so a
-	// malformed template fails startup rather than the first registration.
+	// The API only enqueues mail; the worker sends it. Templates are parsed here
+	// so a malformed one fails startup, not the first registration.
 	renderer, err := email.NewRenderer()
 	if err != nil {
 		return nil, fmt.Errorf("email renderer: %w", err)
@@ -165,32 +116,20 @@ func New(cfg *config.Config, log *slog.Logger, pool *pgxpool.Pool, rdb *redis.Cl
 	if err != nil {
 		return nil, fmt.Errorf("connector master key: %w", err)
 	}
-	// One Encryptor instance, shared by connectorSvc and adminSvc: a
-	// user_totp.secret_encrypted row is sealed under the exact same
-	// CONNECTOR_MASTER_KEY machinery a connector's config is (Phase 6 Task
-	// 6.3 — "no new secret is introduced"), so rotation is already solved
-	// and there is nothing TOTP-specific to configure here.
+	// Shared with adminSvc: TOTP secrets are sealed under the same master key as
+	// connector config, so key rotation covers both.
 	crypto := envelope.New(keyProvider)
-	// googlesheets.NewChecker is the first real health-check adapter
-	// (docs/07-sheets-adapter-decisions.md step 5); every other connector type
-	// still resolves to 501 HEALTH_CHECK_UNSUPPORTED with no Checker
-	// registered.
+	// Connector types without a registered Checker answer 501
+	// HEALTH_CHECK_UNSUPPORTED.
 	connectorSvc := connector.NewService(store, crypto, auditSvc, subSvc, connector.NewRegistry(googlesheets.NewChecker()), log)
 	connector.NewHandler(connectorSvc).Register(e.Group("/connectors"), guards)
 
 	mcpKeySvc := mcpkey.NewService(store, log)
 	mcpkey.NewHandler(mcpKeySvc).Register(e.Group("/mcp-keys"), guards)
 
-	// The MCP gateway (docs/07-sheets-adapter-decisions.md step 3) uses a
-	// different credential than every other route: a long-lived PAT
-	// (mcp_api_keys), not the JWT pair RequireAuth/RequireOrg/
-	// RequirePermission verify. RequireMCPKey re-resolves the caller's live
-	// RBAC grant via rbacSvc.Authorize on every request rather than trusting
-	// anything cached on the key itself, then narrows it by the key's own
-	// scopes. This closure — not a direct method value — is what lets
-	// internal/middleware avoid importing internal/module/rbac (an import
-	// cycle; see appmw.MCPPrincipalResolver's doc comment): server.go
-	// already imports both, so it is the natural place to compose them.
+	// MCP routes authenticate with a long-lived key, not a JWT. The caller's RBAC
+	// grant is re-resolved on every request, then narrowed by the key's scopes.
+	// Composed here because middleware cannot import rbac (import cycle).
 	resolveMCPPrincipal := func(ctx context.Context, userID, organizationID uuid.UUID, scopes []string) (any, error) {
 		principal, err := rbacSvc.Authorize(ctx, userID, organizationID)
 		if err != nil {
@@ -199,41 +138,13 @@ func New(cfg *config.Config, log *slog.Logger, pool *pgxpool.Pool, rdb *redis.Cl
 		return principal.Narrow(scopes), nil
 	}
 	mcpLimiter := appredis.NewRateLimiter(rdb, cfg.MCPRateLimitPerMin, cfg.RedisKeyPrefix)
-	// subSvc (constructed above for /subscription and connector's own
-	// max_connectors check) is reused as-is for the gateway's
-	// max_tool_calls_per_month quota check (step 5 of
-	// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md) — the same
-	// EnforceLimit method, no new subscription plumbing.
 	mcpSvc := mcp.NewService(connectorSvc, mcpLimiter, auditSvc, store, subSvc, log, cfg.ConnectorMasterKey)
 	mcp.NewHandler(mcpSvc, log).Register(e.Group("/mcp"), appmw.RequireMCPKey(store, resolveMCPPrincipal, log))
 
-	// Billing (step 6 of
-	// .claude/plans/archives/2026-09-13-billing-and-usage-metering.md). Both routes
-	// sit on RequirePermission("billing:write"), never RequireOrg — see
-	// billing.PermissionWrite.
-	//
-	// newStripeClient returns nil when STRIPE_SECRET_KEY is unset, and the
-	// routes are mounted anyway: they stay permission-guarded and answer
-	// BILLING_NOT_CONFIGURED (501). Mounting unconditionally is what keeps a
-	// Stripe-less local dev box and a production deployment presenting the
-	// same route surface, so a guard regression cannot hide behind a route
-	// that simply isn't there. This is also the one secret the API holds
-	// that the RESEND_API_KEY precedent would have kept on the worker:
-	// checkout creation is request-driven, so a restricted key (rk_) bounds
-	// the blast radius instead — see config.Config.StripeSecretKey.
-	//
-	// cfg.AppPublicURL, not this API's address: every URL Stripe redirects a
-	// human to is a page in apps/frontend.
-	//
-	// subSvc is injected as billing's narrow planAssigner seam, following
-	// internal/module/admin's subscriptionResolver: the org_subscriptions
-	// upsert has exactly one implementation and billing does not grow a
-	// second (plan invariant 5). It is also injected a second time as the
-	// limitResolver seam GET /billing/usage reads through (billing plan
-	// step 9) — one *subscription.Service instance satisfying two narrow,
-	// single-method interfaces, rather than billing widening either one
-	// into something a reader has to trace back to figure out which half
-	// is actually used where.
+	// Mounted even when STRIPE_SECRET_KEY is unset (routes then answer 501), so
+	// every environment has the same route surface and a missing guard cannot hide
+	// behind a missing route. subSvc is passed twice on purpose: once to assign
+	// plans, once to read limits. See docs/12-billing-and-metering.md.
 	billingSvc := billing.NewService(
 		store,
 		billing.NewStripeClient(cfg.StripeSecretKey),
@@ -247,46 +158,22 @@ func New(cfg *config.Config, log *slog.Logger, pool *pgxpool.Pool, rdb *redis.Cl
 	billingHandler := billing.NewHandler(billingSvc)
 	billingHandler.Register(e.Group("/billing"), guards)
 
-	// POST /billing/webhook (step 7) is mounted OUTSIDE that group and with
-	// no auth guard of any kind, because Stripe presents neither a JWT nor
-	// an x-organization-id — a webhook behind RequireAuth/RequireOrg/
-	// RequirePermission could never be reached by Stripe at all. Its
-	// authentication is the Stripe-Signature HMAC, verified against the raw
-	// request body inside the handler.
-	//
-	// That raw-body verification is the reason the global middleware stack
-	// above is exactly Recover + RequestID + requestLogger: none of them
-	// reads a request body. Anything added globally that does would consume
-	// the reader and make every signature check fail. Do not add one.
-	//
-	// IPAllowlist is the same middleware /admin uses, here narrowing the
-	// route to Stripe's published egress ranges — defence in depth behind
-	// the signature, never instead of it, and disabled by default because a
-	// stale CIDR list silently drops live billing events (see
-	// config.Config.StripeWebhookIPAllowlist).
+	// The webhook sits outside the guarded group because Stripe sends no JWT; the
+	// Stripe-Signature HMAC over the raw body authenticates it. Never add global
+	// middleware that reads the request body: it would break every signature
+	// check. The IP allowlist is extra defence, not a substitute.
 	billingHandler.RegisterWebhook(e, appmw.IPAllowlist(cfg.StripeWebhookIPAllowlist))
 
-	// The admin console (docs/11-admin-panel.md) sits outside the tenant
-	// boundary: RequirePlatformRole, not RequireOrg/RequirePermission.
-	// redisAuth is reused as-is for the reauth rate limiter and the
-	// durable-ban cache (D3) — the same *redis.Auth every login-path check
-	// already goes through. tokenSvc is the same signer the /auth module
-	// uses: an impersonation token is an ordinary access token carrying
-	// imp/act claims, so it must verify under the very same secret the
-	// guards already check, not a parallel one.
+	// The admin console crosses the tenant boundary, so it is guarded by
+	// RequirePlatformRole (docs/11-admin-panel.md). It must share tokenSvc:
+	// impersonation tokens are ordinary access tokens the guards verify with the
+	// same secret.
 	adminCache := appredis.NewAdminCount(rdb, cfg.RedisKeyPrefix)
 	adminSvc := admin.NewService(store, adminCache, auditSvc, subSvc, redisAuth, tokenSvc, crypto, log)
-	// SetAdminRequire2FA wires ADMIN_REQUIRE_2FA into RequirePlatformRole
-	// (Phase 6 Task 6.3) — a setter rather than a NewGuards parameter so
-	// every other module's existing test call sites don't need updating for
-	// one admin-only boolean; see Guards.adminRequire2FA's doc comment.
+	// A setter, not a NewGuards parameter: see Guards.adminRequire2FA.
 	guards.SetAdminRequire2FA(cfg.AdminRequire2FA)
-	// IPAllowlist (Phase 6 Task 6.2) is group middleware, so it runs
-	// BEFORE guards.RequirePlatformRole/RequirePlatformRoleNo2FA on every
-	// route below — an off-network request never reaches RequireAuth, let
-	// alone the platform-role or 2FA checks. See its own doc comment for
-	// the 404-not-403 reasoning and e.IPExtractor above for what c.RealIP()
-	// actually guarantees in this deployment.
+	// Group middleware, so an off-network request gets its 404 before any auth
+	// or 2FA check runs.
 	admin.NewHandler(adminSvc).Register(e.Group("/admin", appmw.IPAllowlist(cfg.AdminIPAllowlist)), guards)
 
 	return e, nil
