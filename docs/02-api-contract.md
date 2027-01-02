@@ -438,6 +438,7 @@ from a stale cache.
 | `mcp.tool.called` | A `tools/call` the caller was permitted to make and whose rate-limit check passed, recorded once the call has actually finished (step 7: `duration_ms`/`row_count` don't exist until then) | `connector_id`, `tool`, `duration_ms`; plus `spreadsheet_id`/`sheet_name`/`file_id`/`folder_id` when the tool's own arguments name them (the last two from `drive_list_folder`/`drive_get_file`, step 9), `filter_columns` (column **names** `sheets_query_rows` filtered on — never the filter values) when present, and `row_count` when the tool's own output names a count — `sheets_query_rows`' `count` field or `sheets_read_range`'s `row_count` field, never the range's own cell contents |
 | `mcp.tool.denied` | A `tools/call` the caller was **not** permitted to make | `connector_id`, `tool`, `missing_permission` |
 | `mcp.ratelimit.hit` | A permitted `tools/call` refused because its connector's rate-limit bucket is exhausted (step 4) | `connector_id`, `tool` |
+| `mcp.quota.exceeded` | A permitted `tools/call` refused because its organization has used its whole `max_tool_calls_per_month` for the current UTC calendar month | `connector_id`, `tool` |
 | `mcp.file.downloaded` | A `GET /mcp/files/:connectorId/:fileId` download that actually streamed (step 9) — this route has no bearer-token principal, so the actor recorded is the `uid` the link itself was minted for, not a re-resolved live grant | `connector_id`, `file_id`, `mime_type` |
 
 Metadata never carries the bearer token, decrypted connector config, a whole
