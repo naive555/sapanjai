@@ -9,7 +9,7 @@
 // whole point of this module, not an oversight.
 //
 // This file implements the read surfaces (execution plan
-// (.claude/plans/2026-08-28-admin-panel.md) Phase 2, Tasks 2.1-2.10) and
+// (.claude/plans/archives/2026-08-28-admin-panel.md) Phase 2, Tasks 2.1-2.10) and
 // the mutation routes (Phase 3, Tasks 3.1-3.5): plan/limit changes,
 // org delete, platform-role grant/revoke, ban/unban, plan CRUD, and
 // impersonation (Phase 4).

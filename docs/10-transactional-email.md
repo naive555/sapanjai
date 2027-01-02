@@ -2,7 +2,7 @@
 
 How Sapanjai sends the two emails it sends, and why the delivery path looks the
 way it does. This is the file to update when the design changes — the plan that
-produced it ([`.claude/plans/2026-08-27-email-verification-password-reset.md`](../.claude/plans/2026-08-27-email-verification-password-reset.md))
+produced it ([`.claude/plans/archives/2026-08-27-email-verification-password-reset.md`](../.claude/plans/archives/2026-08-27-email-verification-password-reset.md))
 is a record of a decision, not a living document.
 
 Route shapes, status codes, and error messages live in

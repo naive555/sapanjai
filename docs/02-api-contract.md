@@ -349,7 +349,7 @@ sheet would mean either unbounded memory or hundreds of upstream calls per
 call — incompatible with never loading a whole sheet into memory
 (docs/06-sheets-adapter.md §6) at the spec's own target scale. This is a
 deliberate deviation from docs/06 §4.2's example output (`Decision 4`,
-`.claude/plans/2026-08-18-sheets-adapter.md`): instead of an unconditional
+`.claude/plans/archives/2026-08-18-sheets-adapter.md`): instead of an unconditional
 `total`, the response is
 
 ```jsonc

@@ -133,7 +133,7 @@ Not treated as deviations (kept bug-for-bug): duplicate actions in a `permission
    guard level as `invite`/`removeMember`): returns
    `[{ userId, email, displayName, role, joinedAt }]` for the active org,
    ordered by membership creation time. See `docs/02-api-contract.md`
-   Organizations table and `.claude/plans/plan.md` Step 1 for the full
+   Organizations table and `.claude/plans/archives/2026-07-23-phase-6-frontend.md` Step 1 for the full
    implementation (sqlc query `ListOrganizationMembers` joining `memberships`
    + `users`).
 2. **Frontend token/networking model.** The browser never talks to the Go API
@@ -159,7 +159,7 @@ Not treated as deviations (kept bug-for-bug): duplicate actions in a `permission
    flow) — decided to add `GET /plans` (`RequireAuth` only; plans are
    global, not org-scoped): returns `[{ id, name, limits, createdAt }]`.
    See `docs/02-api-contract.md` Subscription table and
-   `.claude/plans/plan.md` Step 10.
+   `.claude/plans/archives/2026-07-23-phase-6-frontend.md` Step 10.
 
 ## Deviations resolved during Phase 7 (background worker)
 

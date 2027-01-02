@@ -4,7 +4,7 @@ An internal console at `/admin` for platform staff, sitting **outside** the
 tenant boundary. This document records the design — the shape of the
 authorization boundary, what staff may do, the impersonation threat model, and
 what was deliberately left out. The execution script that builds it is
-[`.claude/plans/2026-08-28-admin-panel.md`](../.claude/plans/2026-08-28-admin-panel.md),
+[`.claude/plans/archives/2026-08-28-admin-panel.md`](../.claude/plans/archives/2026-08-28-admin-panel.md),
 a throwaway; this file is the maintained one.
 
 Route shapes, status codes, and error messages live in
